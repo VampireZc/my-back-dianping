@@ -156,8 +156,9 @@ public class OrderServiceImpl implements IOrderService {
         Long userId;
         VoucherOrder order = voucherOrderService.getById(id);
         if (byMq) { // 通过消息队列
-            if (order == null) {
-                return Result.fail("订单不存在");
+            if (order == null || !Integer.valueOf(1).equals(order.getStatus())) {
+                // 订单不存在或已支付/已核销/已取消：属于业务终态，幂等跳过，不再恢复库存
+                return Result.ok("订单已是终态，无需取消");
             }
             userId = order.getUserId();
         } else { // 通过用户请求
@@ -178,6 +179,9 @@ public class OrderServiceImpl implements IOrderService {
                 .update();
 
         if (!update){
+            if (byMq) { // 并发下已被其他线程取消或支付，幂等成功，避免重复恢复库存
+                return Result.ok("订单状态已变更，无需取消");
+            }
             return Result.fail("取消失败");
         }
         log.info("订单取消成功");

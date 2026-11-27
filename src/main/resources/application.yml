@@ -20,6 +20,10 @@ spring:
     username: zc
     password: 123
     virtual-host: /dm
+    publisher-confirm-type: correlated # 异步投递确认
+    publisher-returns: true # 无法路由到的消息会返回给生产者
+    template:
+      mandatory: true # 配合 publisher-returns，否则 broker 不退回消息
     listener:
       simple:
         prefetch: 1
@@ -34,6 +38,9 @@ spring:
 order:
   timeout:
     minutes: 1
+
+outbox:
+  compensate-ms: 120000  # 本地消息表补偿轮询周期，也是重试退避基数
 
 mybatis-plus:
   configuration:

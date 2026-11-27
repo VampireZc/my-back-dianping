@@ -1,6 +1,7 @@
 package com.zc.mybackdianping.service.Impl;
 
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
+import com.zc.mybackdianping.config.OutboxSender;
 import com.zc.mybackdianping.config.RabbitConfig;
 import com.zc.mybackdianping.dto.Result;
 import com.zc.mybackdianping.entity.VoucherOrder;
@@ -12,10 +13,6 @@ import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
-import org.springframework.amqp.rabbit.annotation.Exchange;
-import org.springframework.amqp.rabbit.annotation.Queue;
-import org.springframework.amqp.rabbit.annotation.QueueBinding;
-import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.aop.framework.AopContext;
 import org.springframework.context.annotation.Primary;
@@ -42,6 +39,8 @@ public class Voucher3OrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vo
     private ISeckillVoucherService seckillVoucherService;
     @Resource
     private OrderServiceImpl orderServiceImpl;
+    @Resource
+    private OutboxSender outboxSender;
 
     // 提前加载好lua脚本
     private static final DefaultRedisScript<Long> SECKILL_SCRIPT;
@@ -90,7 +89,7 @@ public class Voucher3OrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vo
     }
 
     // 队列消费线程调用：对同一用户加分布式锁后，通过代理调用事务方法落库
-    private void handleSeckillOrder(VoucherOrder order) {
+    public void handleSeckillOrder(VoucherOrder order) {
         Long userId = order.getUserId();
 
         RLock lock = redissonClient.getLock("order" + userId);
@@ -144,24 +143,12 @@ public class Voucher3OrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vo
 
             // 发送延迟消息，15分钟后支付超时取消
             log.info("发送延迟消息，15分钟后支付超时取消，订单：{}", order.getId());
-            rabbitTemplate.convertAndSend(
+            outboxSender.saveAndSend(
+                    String.valueOf(order.getId()),
                     RabbitConfig.ORDER_DELAY_EXCHANGE,
                     RabbitConfig.ORDER_DELAY_KEY,
-                    order.getId()
+                    String.valueOf(order.getId())
             );
         }
-    }
-
-    // 监听队列消息
-    @RabbitListener(
-            bindings = @QueueBinding(
-                    value = @Queue(RabbitConfig.SECKILL_QUEUE),
-                    exchange = @Exchange(RabbitConfig.SECKILL_EXCHANGE),
-                    key = RabbitConfig.SECKILL_ROUTING_KEY
-            )
-    )
-    public void onSeckillMessage(VoucherOrder order) {
-        log.info("收到订单消息：{}", order);
-        handleSeckillOrder(order);   // 下游完全复用，一行不改
     }
 }

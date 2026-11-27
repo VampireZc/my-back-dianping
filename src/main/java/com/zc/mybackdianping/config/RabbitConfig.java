@@ -36,6 +36,7 @@ public class RabbitConfig {
         factory.setConnectionFactory(cf);
         factory.setAcknowledgeMode(AcknowledgeMode.MANUAL);
         factory.setMessageConverter(jacksonMessageConverter());
+        factory.setDefaultRequeueRejected(false); // 配置消息不是无限投递
         return factory;
     }
 

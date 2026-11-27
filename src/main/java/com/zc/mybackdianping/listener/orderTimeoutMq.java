@@ -26,14 +26,21 @@ public class orderTimeoutMq {
             @Header(AmqpHeaders.DELIVERY_TAG) long deliveryTag
     )throws IOException{
         log.info("订单超时，取消订单：{}", id);
+        boolean confirmed = false;
         try {
             // 开始处理订单超时
             orderService.cancelOrder(id, true);
             // 手动ack消息
             channel.basicAck(deliveryTag, false);
+            confirmed = true;
         } catch (Exception e) {
             // 手动确认失败
             channel.basicNack(deliveryTag, false, false);
+            confirmed = true;
+        }finally {
+            if (!confirmed) {
+                channel.basicNack(deliveryTag, false, false);
+            }
         }
     }
 }
