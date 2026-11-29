@@ -1,16 +1,21 @@
 package com.zc.mybackdianping.service.Impl;
 
+import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
+import com.zc.mybackdianping.constants.RedisConstants;
 import com.zc.mybackdianping.dto.NotificationReadDTO;
+import com.zc.mybackdianping.dto.NotifyEvent;
 import com.zc.mybackdianping.dto.Result;
 import com.zc.mybackdianping.dto.UserDTO;
 import com.zc.mybackdianping.entity.Blog;
+import com.zc.mybackdianping.entity.Comments;
 import com.zc.mybackdianping.entity.Notification;
 import com.zc.mybackdianping.entity.User;
 import com.zc.mybackdianping.mapper.NotificationMapper;
 import com.zc.mybackdianping.service.IBlogService;
+import com.zc.mybackdianping.service.ICommentService;
 import com.zc.mybackdianping.service.INotificationService;
 import com.zc.mybackdianping.service.IUserService;
 import com.zc.mybackdianping.utils.UserContent;
@@ -18,13 +23,17 @@ import com.zc.mybackdianping.vo.NotificationVO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Bean;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 @Service
@@ -33,6 +42,9 @@ import java.util.stream.Collectors;
 public class NotificationServiceImpl extends ServiceImpl<NotificationMapper, Notification> implements INotificationService {
     private final IUserService userService;
     private final IBlogService blogService;
+    private final StringRedisTemplate stringRedisTemplate;
+    private final ICommentService commentService;
+
     @Override
     public Result getPages(Integer current, Integer type) {
         long userId = checkUser();
@@ -45,6 +57,9 @@ public class NotificationServiceImpl extends ServiceImpl<NotificationMapper, Not
                         .orderByDesc(Notification::getCreateTime)
         );
         List<Notification> rows = page.getRecords();
+        if (rows.isEmpty()) {
+            return Result.ok(List.of());
+        }
         // 获取用户ids
         Set<Long> userIds = rows.stream().map(Notification::getUserId).collect(Collectors.toSet());
         // 获取blog的ids
@@ -106,6 +121,16 @@ public class NotificationServiceImpl extends ServiceImpl<NotificationMapper, Not
     @Override
     public Result getUnreadCount() {
         long userId = checkUser();
+        String key = (RedisConstants.NOTIFY_UNCOUNT_KEY + userId);
+        if (stringRedisTemplate.hasKey(key)) {
+            log.info("消息数量命中存在缓存");
+            Map<Object, Object> map = stringRedisTemplate.opsForHash().entries(key);
+            // 如果匹配到了空缓存空数据不返回
+            if ("0".equals(map.get("total"))) {
+                return Result.ok(List.of());
+            }
+            return Result.ok(map);
+        }
         List<Map<Integer, Integer>> mapList = getBaseMapper().getUnreadCount(userId);
         // 获取消息类型和数量的映射
         Map<String, String> collect = mapList.stream().collect(
@@ -114,6 +139,21 @@ public class NotificationServiceImpl extends ServiceImpl<NotificationMapper, Not
                         item -> String.valueOf(item.get("count"))
                 )
         );
+        // 累加count
+        long total = collect.values().stream().mapToLong(Long::parseLong).sum();
+        collect.put("total", String.valueOf(total));
+        if ("0".equals(collect.get("total"))){
+            // 缓存空值防止缓存击穿
+            stringRedisTemplate.opsForHash().putAll(key, Map.of(
+                    "1", "0", "2", "0","3", "0", "4", "0","total", "0"
+            ));
+            stringRedisTemplate.expire(key, RedisConstants.NOTIFY_UNCOUNT_EXPIRE, TimeUnit.MINUTES);
+        }else {
+            stringRedisTemplate.opsForHash().putAll(key, collect);
+            stringRedisTemplate.expire(key, RedisConstants.NOTIFY_UNCOUNT_EXPIRE, TimeUnit.MINUTES);
+
+        }
+
         return Result.ok(collect);
     }
 
@@ -136,9 +176,73 @@ public class NotificationServiceImpl extends ServiceImpl<NotificationMapper, Not
                     .update();
         }
         if (update){
+            stringRedisTemplate.delete(RedisConstants.NOTIFY_UNCOUNT_KEY + userId);
             return Result.ok();
         }
         return Result.fail("操作失败");
+    }
+
+    @Override
+    public void saveNotification(NotifyEvent event) {
+        try {
+            // 收件人id
+            Long receiverId = null;
+            Integer type = null;
+            Long commentId = null;
+            String content = null;
+            switch (event.getScene()){
+                case COMMENT_CREATED -> { // 一级评论
+                    Integer answerId = event.getAnswerId();
+                    if (answerId == 0){ // 一级评论 → 通知笔记作者
+                        Blog blog = blogService.getById(event.getBlogId());
+                        if (blog == null) return;
+                        receiverId = blog.getUserId();
+                        commentId = event.getCommentId(); // 本次新评论id（save后回填进事件）
+                        type = 3;
+                    }else {             // 二级回复 → 通知被回复评论的作者
+                        Comments comments = commentService.getById(answerId);
+                        if (comments == null) return;
+                        receiverId = comments.getUserId();
+                        commentId = comments.getId();     // 被回复的那条评论id
+                        type = 1;
+                    }
+                    content = StrUtil.maxLength(event.getContent(), 255);
+
+                }
+                case COMMENT_LIKED -> { // 点赞（commentId 装被点赞的评论id）
+                    if (Boolean.TRUE.equals(event.getLikedBefore())){
+                        return; // 取消点赞不通知
+                    }
+                    Comments comments = commentService.getById(event.getCommentId());
+                    if (comments == null) return;
+                    commentId = comments.getId();
+                    receiverId = comments.getUserId();
+                    content = null; // 点赞卡片前端不渲染内容块
+                    type = 2;
+                }
+                case BLOG_PUBLISHED -> { // 广播走第7步 fanoutAsync 分片实现，不进本方法
+                    log.warn("BLOG_PUBLISHED 不在 saveNotification 处理，忽略：{}", event);
+                    return;
+                }
+            }
+            if (Objects.equals(receiverId, event.getActorId())) return; // 自己触发不通知
+            Notification built = Notification.builder()
+                    .userId(receiverId)
+                    .sourceUserId(event.getActorId())
+                    .type(type)
+                    .blogId(event.getBlogId())
+                    .commentId(commentId)
+                    .content(content)
+                    .build();
+
+            int rows = getBaseMapper().batchInsertWithUpsert(List.of(built));
+            log.info("通知落库完成 scene={} receiver={} rows={}", event.getScene(), receiverId, rows);
+            if (rows >= 1){ // 1=新插入 2=已读复活；0=重复触发且本就未读，无需动缓存
+                stringRedisTemplate.delete(RedisConstants.NOTIFY_UNCOUNT_KEY + receiverId);
+            }
+        } catch (Exception e) {
+            log.error("通知生成失败 event={}", event, e);
+        }
     }
 
     // 校验用户

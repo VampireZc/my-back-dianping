@@ -2,6 +2,7 @@ package com.zc.mybackdianping.service;
 
 import com.baomidou.mybatisplus.spring.service.IService;
 import com.zc.mybackdianping.dto.NotificationReadDTO;
+import com.zc.mybackdianping.dto.NotifyEvent;
 import com.zc.mybackdianping.dto.Result;
 import com.zc.mybackdianping.entity.Notification;
 
@@ -15,4 +16,7 @@ public interface INotificationService extends IService<Notification> {
 
     // 读取消息
     Result readNotification(NotificationReadDTO notificationReadDTO);
+
+    // 存消息
+    void saveNotification(NotifyEvent event);
 }
