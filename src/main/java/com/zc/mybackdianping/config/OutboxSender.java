@@ -86,7 +86,7 @@ public class OutboxSender {
     }
 
     // 补偿：只作为“事务提交后立即投递”的兜底，周期由 outbox.compensate-ms 控制（默认 2 分钟）
-    @Scheduled(fixedDelayString = "${outbox.compensate-ms:120000}", initialDelayString = "${outbox.compensate-ms:120000}")
+    @Scheduled(fixedDelayString = "${outbox.compensate-ms:120000}", initialDelayString = "${outbox.compensate-ms:150000}")
     public void compensate(){
         List<MsgOutBox> list = msgOutboxMapper.selectList(
                 new LambdaQueryWrapper<MsgOutBox>()

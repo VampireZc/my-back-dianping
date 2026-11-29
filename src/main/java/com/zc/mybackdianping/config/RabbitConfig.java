@@ -76,10 +76,6 @@ public class RabbitConfig {
     }
 
 
-
-
-
-
     @Bean
     public MessageConverter jacksonMessageConverter() {
         return new JacksonJsonMessageConverter();

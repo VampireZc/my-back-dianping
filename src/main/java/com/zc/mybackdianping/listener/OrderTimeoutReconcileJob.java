@@ -29,7 +29,7 @@ public class OrderTimeoutReconcileJob {
     @Value("${order.timeout.minutes:15}")
     private Integer orderTimeoutMinutes;
 
-    @Scheduled(fixedDelay = 60_000, initialDelay = 60_000)
+    @Scheduled(fixedDelay = 120_000, initialDelay = 120_000)
     public void cancelStaleOrders() {
         // 多留 2 分钟缓冲，让延迟消息先处理，只有漏网的才由这里补
         LocalDateTime deadline = LocalDateTime.now().minusMinutes(orderTimeoutMinutes + 2L);
