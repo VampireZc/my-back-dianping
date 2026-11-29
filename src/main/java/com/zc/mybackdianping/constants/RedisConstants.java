@@ -25,11 +25,18 @@ public class RedisConstants {
 
     public static final String BLOG_FANS_KEY = "blog:fans:";
 
+    // 订单分页
     public static final String ORDER_PAGE_VER_KEY = "order:ver:";
     public static final String ORDER_PAGE_KEY = "order:page:";
     public static final Long ORDER_PAGE_EXPIRE_KEY = 10L;
 
+    // 博客评论
     public static final String BLOG_COMMENT_LIKED = "blog:comment:liked:";
     public static final String BLOG_COMMENT_PAGE = "blog:comment:page:";
     public static final String BLOG_COMMENT_PAGE_LOCK = "blog:comment:page:lock:";
+
+    // 消息通知中心
+    public static final String NOTIFY_UNCOUNT_KEY = "notify:uncount:";  // Hash: field=type, value=未读数
+    public static final Long   NOTIFY_UNCOUNT_EXPIRE = 30L;             // 分钟
+    public static final String NOTIFY_RL_KEY = "notify:rl:";            // 限流: {userId}:{分钟桶}
 }
