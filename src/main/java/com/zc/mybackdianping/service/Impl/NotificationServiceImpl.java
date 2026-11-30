@@ -9,20 +9,15 @@ import com.zc.mybackdianping.dto.NotificationReadDTO;
 import com.zc.mybackdianping.dto.NotifyEvent;
 import com.zc.mybackdianping.dto.Result;
 import com.zc.mybackdianping.dto.UserDTO;
-import com.zc.mybackdianping.entity.Blog;
-import com.zc.mybackdianping.entity.Comments;
-import com.zc.mybackdianping.entity.Notification;
-import com.zc.mybackdianping.entity.User;
+import com.zc.mybackdianping.entity.*;
 import com.zc.mybackdianping.mapper.NotificationMapper;
-import com.zc.mybackdianping.service.IBlogService;
-import com.zc.mybackdianping.service.ICommentService;
-import com.zc.mybackdianping.service.INotificationService;
-import com.zc.mybackdianping.service.IUserService;
+import com.zc.mybackdianping.service.*;
 import com.zc.mybackdianping.utils.UserContent;
 import com.zc.mybackdianping.vo.NotificationVO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Bean;
+import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
@@ -33,8 +28,11 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
+
+import static cn.hutool.core.collection.ListUtil.partition;
 
 @Service
 @Slf4j
@@ -44,6 +42,8 @@ public class NotificationServiceImpl extends ServiceImpl<NotificationMapper, Not
     private final IBlogService blogService;
     private final StringRedisTemplate stringRedisTemplate;
     private final ICommentService commentService;
+    private final IFollowService followService;
+    private final ExecutorService broadcastExecutor;
 
     @Override
     public Result getPages(Integer current, Integer type) {
@@ -191,7 +191,7 @@ public class NotificationServiceImpl extends ServiceImpl<NotificationMapper, Not
             Long commentId = null;
             String content = null;
             switch (event.getScene()){
-                case COMMENT_CREATED -> { // 一级评论
+                case COMMENT_CREATED -> { // 回复评论
                     Integer answerId = event.getAnswerId();
                     if (answerId == 0){ // 一级评论 → 通知笔记作者
                         Blog blog = blogService.getById(event.getBlogId());
@@ -233,6 +233,9 @@ public class NotificationServiceImpl extends ServiceImpl<NotificationMapper, Not
                     .blogId(event.getBlogId())
                     .commentId(commentId)
                     .content(content)
+                    .status(0)
+                    .createTime(LocalDateTime.now())
+                    .updateTime(LocalDateTime.now())
                     .build();
 
             int rows = getBaseMapper().batchInsertWithUpsert(List.of(built));
@@ -243,6 +246,65 @@ public class NotificationServiceImpl extends ServiceImpl<NotificationMapper, Not
         } catch (Exception e) {
             log.error("通知生成失败 event={}", event, e);
         }
+    }
+
+    @Override
+    public void fanoutAsync(Long blogId, Long bloggerId, String title) {
+        List<Follow> list = followService.query().eq("follow_user_id", bloggerId).list();
+        // 获取粉丝id集合
+        List<Long> ids = list.stream().map(f -> f.getUserId()).toList();
+        if (ids.isEmpty()) return;
+
+        // 按200开始切片
+        int batchSize = 200;
+        List<List<Long>> partition = partition(ids, batchSize);
+        log.info("分片总数：{}", partition.size());
+
+        // 每个切片一个任务
+        List<CompletableFuture<Integer>> futures = partition.stream().map(idsSlice -> CompletableFuture.supplyAsync(() -> {
+            log.info("开始处理切片：{}", idsSlice);
+            try {
+                List<Notification> rows = idsSlice.stream().map(id -> Notification.builder()
+                        .userId(id)
+                        .sourceUserId(bloggerId)
+                        .type(4)
+                        .blogId(blogId)
+                        .commentId(blogId)
+                        .content(StrUtil.maxLength(title, 255))
+                        .status(0)
+                        .createTime(LocalDateTime.now())
+                        .updateTime(LocalDateTime.now())
+                        .build()).toList();
+
+                int r = getBaseMapper().batchInsertWithUpsert(rows);
+                // 数据落库之后批量删除现有缓存，防止不一致情况：N 个删除命令 → 1 次往 Redis
+                delUncountBatch(idsSlice);
+                log.info("切片处理完成：{}，影响行数：{}", idsSlice, r);
+                return r;
+            } catch (Exception e) {
+                log.error("广播分片失败 blogger={} size={}", bloggerId, idsSlice.size(), e);
+                return 0;
+            }
+        }, broadcastExecutor)).toList();
+
+        // 汇总allOf统计成功数的日志
+        CompletableFuture.allOf(futures.toArray(new CompletableFuture[0]))
+                .whenComplete((v, ex) -> {
+                    int ok = futures.stream().mapToInt(f -> f.getNow(0)).sum();
+                    log.info("广播完成 blog={} 目标={} 成功分片={}", blogId, ids.size(), ok);
+                });
+
+    }
+
+    private void delUncountBatch(List<Long> idsSlice) {
+        stringRedisTemplate.executePipelined(
+                (RedisCallback<Object>) connection -> {
+                    for (Long id : idsSlice) {
+                        connection.keyCommands().del((RedisConstants.NOTIFY_UNCOUNT_KEY + id).getBytes());
+                    }
+                    return null;
+                }
+        );
     }
 
     // 校验用户

@@ -19,4 +19,7 @@ public interface INotificationService extends IService<Notification> {
 
     // 存消息
     void saveNotification(NotifyEvent event);
+
+    // 博客发布
+    void fanoutAsync (Long blogId, Long bloggerId, String title);
 }

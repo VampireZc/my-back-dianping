@@ -4,6 +4,8 @@ import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
+import com.zc.mybackdianping.aop.Notify;
+import com.zc.mybackdianping.aop.NotifyScene;
 import com.zc.mybackdianping.constants.RedisConstants;
 import com.zc.mybackdianping.constants.SystemConstants;
 import com.zc.mybackdianping.dto.Result;
@@ -37,6 +39,7 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
     private final StringRedisTemplate stringRedisTemplate;
 
     @Override
+    @Notify(scene = NotifyScene.BLOG_PUBLISHED) // 发表博客
     public Result saveBlog(Blog blog) {
         Long userId = UserContent.getUser().getId();
         blog.setUserId(userId);
@@ -45,14 +48,14 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
             return Result.fail("发布失败");
         }
         // 查询当前用户所有的粉丝
-        List<Follow> fans = followService.query().eq("follow_user_id", userId).list();
-        if (fans.isEmpty()){
-            return Result.ok();
-        }
-        fans.forEach(fan -> {
-            String key = RedisConstants.BLOG_FANS_KEY + fan.getUserId();
-            stringRedisTemplate.opsForZSet().add(key, blog.getId().toString(), System.currentTimeMillis());
-        });
+//        List<Follow> fans = followService.query().eq("follow_user_id", userId).list();
+//        if (fans.isEmpty()){
+//            return Result.ok();
+//        }
+//        fans.forEach(fan -> {
+//            String key = RedisConstants.BLOG_FANS_KEY + fan.getUserId();
+//            stringRedisTemplate.opsForZSet().add(key, blog.getId().toString(), System.currentTimeMillis());
+//        });
         return Result.ok(blog.getId());
     }
 

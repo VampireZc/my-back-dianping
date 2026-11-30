@@ -5,6 +5,8 @@ import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
+import com.zc.mybackdianping.aop.Notify;
+import com.zc.mybackdianping.aop.NotifyScene;
 import com.zc.mybackdianping.constants.RedisConstants;
 import com.zc.mybackdianping.constants.SystemConstants;
 import com.zc.mybackdianping.dto.CommentDTO;
@@ -39,6 +41,7 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comments> imp
     private final CacheClient cacheClient;
 
     @Override
+    @Notify(scene = NotifyScene.COMMENT_CREATED) // 添加评论
     public Result addComments(CommentDTO commentDTO) {
         long userId = isValid();
         // 构建评论
@@ -119,6 +122,7 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comments> imp
     }
 
     @Override
+    @Notify(scene = NotifyScene.COMMENT_LIKED) // 点赞评论
     public Result likeComment(Integer id) {
         long userId = isValid();
         String key = RedisConstants.BLOG_COMMENT_LIKED + id;
