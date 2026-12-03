@@ -1,5 +1,6 @@
 package com.zc.mybackdianping.service.Impl;
 
+import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.zc.mybackdianping.config.OutboxSender;
 import com.zc.mybackdianping.config.RabbitConfig;
@@ -70,7 +71,8 @@ public class Voucher3OrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vo
         }
 
         // 有购买资格
-        long orderId = System.currentTimeMillis();
+        // 下单需先把 orderId 返回给前端并随 MQ 消息传递，因此在发送端就用 MP 内置雪花算法生成
+        long orderId = IdWorker.getId();
         VoucherOrder order = VoucherOrder.builder()
                 .id(orderId)
                 .userId(UserContent.getUser().getId())

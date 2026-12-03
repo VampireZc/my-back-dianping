@@ -1,5 +1,6 @@
 package com.zc.mybackdianping.service.Impl;
 
+import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.zc.mybackdianping.dto.Result;
 import com.zc.mybackdianping.entity.VoucherOrder;
@@ -101,7 +102,8 @@ public class Voucher2OrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vo
         }
 
         // 有购买资格保存订单到阻塞队列
-        long orderId = System.currentTimeMillis();
+        // 需先把 orderId 返回给前端并随队列消息传递，因此在入队前就用 MP 内置雪花算法生成
+        long orderId = IdWorker.getId();
         VoucherOrder order = VoucherOrder.builder()
                 .id(orderId)
                 .userId(UserContent.getUser().getId())

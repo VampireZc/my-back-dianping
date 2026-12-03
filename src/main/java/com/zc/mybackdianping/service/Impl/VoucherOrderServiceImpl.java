@@ -100,9 +100,8 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
             return Result.fail("库存不足");
         }
 
-        // 创建订单
+        // 创建订单：id 不手动指定，由 save 时 MP 内置雪花算法（IdType.ASSIGN_ID）生成并回填
         VoucherOrder order = VoucherOrder.builder()
-                .id(System.currentTimeMillis())
                 .userId(UserContent.getUser().getId())
                 .voucherId(voucherId)
 //                .payType(0)
