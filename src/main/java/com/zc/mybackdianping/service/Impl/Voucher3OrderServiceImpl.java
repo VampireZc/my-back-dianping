@@ -77,6 +77,7 @@ public class Voucher3OrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vo
                 .voucherId(voucherId)
                 .build();
 
+
         // 发送MQ消息
         rabbitTemplate.convertAndSend(
                 RabbitConfig.SECKILL_EXCHANGE,

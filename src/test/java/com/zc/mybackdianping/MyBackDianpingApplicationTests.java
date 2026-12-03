@@ -6,7 +6,6 @@ import com.zc.mybackdianping.dto.RedisData;
 import com.zc.mybackdianping.entity.Shop;
 import com.zc.mybackdianping.service.IShopService;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.redis.core.StringRedisTemplate;

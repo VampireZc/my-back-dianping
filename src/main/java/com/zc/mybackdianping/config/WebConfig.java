@@ -2,6 +2,7 @@ package com.zc.mybackdianping.config;
 
 import com.zc.mybackdianping.interceptor.LoginInterceptor;
 import com.zc.mybackdianping.interceptor.RedisInterceptor;
+import com.zc.mybackdianping.interceptor.TraceIdInterceptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -28,6 +29,10 @@ public class WebConfig implements WebMvcConfigurer {
 
         // 添加Redis拦截器先执行
         registry.addInterceptor(new RedisInterceptor(stringRedisTemplate))
+                .addPathPatterns("/**").order(0);
+
+        // 添加TraceId拦截器
+        registry.addInterceptor(new TraceIdInterceptor())
                 .addPathPatterns("/**").order(0);
     }
 
