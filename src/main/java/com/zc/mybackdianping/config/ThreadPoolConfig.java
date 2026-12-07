@@ -35,4 +35,17 @@ public class ThreadPoolConfig {
                 new ThreadPoolExecutor.AbortPolicy() // 拒绝策略 （ 默认 ）
         );
     }
+
+    @Bean(destroyMethod = "shutdown")
+    public ThreadPoolExecutor insertHistoryExecutor(){
+        return new ThreadPoolExecutor(
+                2,
+                4,
+                60,
+                TimeUnit.SECONDS,
+                new ArrayBlockingQueue<>(64),
+                r -> new Thread(r, "insertHistory-" + System.nanoTime()),
+                new ThreadPoolExecutor.AbortPolicy() // 拒绝策略 （ 默认 ）
+        );
+    }
 }

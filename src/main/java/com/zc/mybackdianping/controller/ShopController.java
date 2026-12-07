@@ -25,6 +25,7 @@ public class ShopController {
     private final IShopService shopService;
     private final StringRedisTemplate stringRedisTemplate;
 
+
     @GetMapping("/{id}")
     public Result queryShopById(@PathVariable("id") Long id){
         return shopService.queryById(id);
@@ -69,6 +70,15 @@ public class ShopController {
         // 缓存到redis
         stringRedisTemplate.opsForValue().set(RedisConstants.SHOP_OF_NAME_LIST, JSONUtil.toJsonStr(page.getRecords()));
         return Result.ok(page.getRecords());
+    }
+
+    // 搜索
+    @GetMapping("/search")
+    public Result queryShopBySearch(
+            @RequestParam(value = "keyword", required = false) String keyword,
+            @RequestParam(value = "current", defaultValue = "1") Integer current
+    ){
+        return shopService.queryShopBySearch(keyword, current);
     }
 
 }

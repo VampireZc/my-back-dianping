@@ -9,10 +9,14 @@ import com.zc.mybackdianping.constants.RedisConstants;
 import com.zc.mybackdianping.constants.SystemConstants;
 import com.zc.mybackdianping.dto.RedisData;
 import com.zc.mybackdianping.dto.Result;
+import com.zc.mybackdianping.dto.UserDTO;
+import com.zc.mybackdianping.entity.Search;
 import com.zc.mybackdianping.entity.Shop;
 import com.zc.mybackdianping.mapper.ShopServiceMapper;
 import com.zc.mybackdianping.service.IShopService;
 import com.zc.mybackdianping.utils.CacheClient;
+import com.zc.mybackdianping.utils.UserContent;
+import com.zc.mybackdianping.vo.ShopPageVO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.NonNull;
@@ -31,6 +35,7 @@ import java.util.concurrent.TimeUnit;
 public class ShopServiceImpl extends ServiceImpl<ShopServiceMapper, Shop> implements IShopService {
     private final StringRedisTemplate stringRedisTemplate;
     private final CacheClient cacheClient;
+    private final SearchServiceImpl searchService;
 
 
     private static final ExecutorService CACHE_REBUILD_EXECUTOR = Executors.newFixedThreadPool(10);
@@ -79,6 +84,32 @@ public class ShopServiceImpl extends ServiceImpl<ShopServiceMapper, Shop> implem
         stringRedisTemplate.delete(key);
         return Result.ok();
 
+    }
+
+    @Override
+    public Result queryShopBySearch(String keyword, Integer current) {
+        UserDTO user = UserContent.getUser();
+
+        Page<Shop> page = new Page<>(current, SystemConstants.DEFAULT_PAGE_SIZE);
+        Page<Shop> paged = query()
+                .and(w -> w.like("name", keyword).or().like("address", keyword))
+                .page(page);
+
+        // 搜索历史只记登录用户，匿名搜索不插
+        if (user != null) {
+            searchService.insertHis(Search.builder()
+                    .userId(user.getId())
+                    .keyword(keyword)
+                    .build());
+        }
+
+        return Result.ok(ShopPageVO.builder()
+                .records(paged.getRecords())
+                .total(paged.getTotal())
+                .current(paged.getCurrent())
+                .size(paged.getSize())
+                .pages(paged.getPages())
+                .build());
     }
 
 

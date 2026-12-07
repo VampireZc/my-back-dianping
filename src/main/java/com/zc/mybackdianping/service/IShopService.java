@@ -10,4 +10,6 @@ public interface IShopService extends IService<Shop> {
     Result queryShopByType(Integer typeId, Integer current, Double x, Double y);
 
     Result updateShop(Shop shop);
+
+    Result queryShopBySearch(String keyword, Integer current);
 }
