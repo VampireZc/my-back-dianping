@@ -17,9 +17,12 @@ import com.zc.mybackdianping.service.IVoucherOrderService;
 import com.zc.mybackdianping.utils.UserContent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.aop.framework.AopContext;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDateTime;
 import java.util.Collections;
@@ -107,6 +110,7 @@ public class OrderServiceImpl implements IOrderService {
                 .set("pay_type", 1)
                 .eq("id", id)
                 .eq("user_id", userId)
+                .eq("status", 1)
                 .update();
 
         if (!update){
@@ -135,6 +139,7 @@ public class OrderServiceImpl implements IOrderService {
                 .set("status", 3)
                 .eq("id", id)
                 .eq("user_id", userId)
+                .eq("status", 2)
                 .update();
 
         if (!update){
@@ -147,7 +152,13 @@ public class OrderServiceImpl implements IOrderService {
 
     @Override
     public Result cancelOrder(Long id) {
-        return cancelOrder(id, false);
+        try {
+            IOrderService proxy = (IOrderService) AopContext.currentProxy();
+            return proxy.cancelOrder(id, false);
+        } catch (Exception e) {
+            log.error("订单取消失败：{}", e);
+            return Result.fail("订单取消失败");
+        }
     }
 
     @Override
@@ -186,16 +197,29 @@ public class OrderServiceImpl implements IOrderService {
         }
         log.info("订单取消成功");
         // 恢复库存
-        seckillVoucherService.update()
+        boolean stockUpdated = seckillVoucherService.update()
                 .setSql("stock = stock + 1")
                 .eq("voucher_id", order.getVoucherId())
                 .update();
-        // 恢复缓存库存
-        stringRedisTemplate.opsForValue().increment(RedisConstants.SECKILL_STOCK_KEY + order.getVoucherId());
-        // 删除优惠券的领取记录
-        stringRedisTemplate.opsForSet().remove(RedisConstants.SECKILL_ORDER_KEY + order.getVoucherId(), userId.toString());
-        log.info("恢复库存成功：{}", order.getVoucherId());
-        updateVersion(userId); // 修改版本号
+
+        if (!stockUpdated){
+            throw new IllegalStateException("恢复秒杀库存失败，voucherId=" + order.getVoucherId());
+        }
+        Long voucherId = order.getVoucherId();
+        // 回滚操作
+        Runnable redisRollback = () -> rollbackRedisAfterCancel(id, voucherId, userId);
+        if (TransactionSynchronizationManager.isSynchronizationActive()){ // 如果当前存在事务
+            TransactionSynchronizationManager.registerSynchronization(
+                    new TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() { // 事务提交后执行
+                            redisRollback.run();
+                        }
+                    }
+            );
+        }else {
+            redisRollback.run();
+        }
         return Result.ok("取消成功");
     }
 
@@ -217,6 +241,25 @@ public class OrderServiceImpl implements IOrderService {
         String verKey = RedisConstants.ORDER_PAGE_VER_KEY + userId;
         // 增加版本号
         stringRedisTemplate.opsForValue().increment(verKey);
+    }
+
+    // 取消订单成功再操作redis
+    private void rollbackRedisAfterCancel(Long OrderId, Long voucherId,Long userId){
+        try{
+            // 删除优惠券的领取记录
+            Long remove = stringRedisTemplate.opsForSet().remove(RedisConstants.SECKILL_ORDER_KEY + OrderId, userId.toString());
+            if (remove != null && remove > 0){
+                String key = RedisConstants.SECKILL_STOCK_KEY + voucherId;
+                if (Boolean.TRUE.equals(stringRedisTemplate.hasKey(key))){
+                    // 恢复缓存库存
+                    stringRedisTemplate.opsForValue().increment(key);
+                }
+            }
+            updateVersion(userId); // 修改版本号
+        }catch (Exception e){
+            log.error("取消订单失败：{},{},{}", OrderId, voucherId, userId);
+        }
+
     }
 
 }
