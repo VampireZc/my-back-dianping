@@ -161,10 +161,19 @@ public class OutboxSender {
     }
 
     private int occupy(MsgOutBox msg) {
+        LocalDateTime now = LocalDateTime.now();
         return msgOutboxMapper.update(null, new LambdaUpdateWrapper<MsgOutBox>()
                 .set(MsgOutBox::getStatus, SENT)
+                .set(MsgOutBox::getNextTime, now.plusSeconds(30))
+                // id = ? AND (status IN (PENDING, RETRY) OR (status = SENT AND next_time <= now))
                 .eq(MsgOutBox::getId, msg.getId())
-                .in(MsgOutBox::getStatus, PENDING, RETRY));
+                .and(
+                        w-> w.in(MsgOutBox::getStatus, PENDING, RETRY)
+                                .or(s-> s.eq(MsgOutBox::getStatus, SENT)
+                                        .le(MsgOutBox::getNextTime, now))
+
+                )
+        );
     }
 
     private void fail(MsgOutBox msg, String err) {

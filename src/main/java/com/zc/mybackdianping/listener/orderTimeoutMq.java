@@ -1,7 +1,7 @@
 package com.zc.mybackdianping.listener;
 
 import com.rabbitmq.client.Channel;
-import com.zc.mybackdianping.config.RabbitConfig;
+import com.zc.mybackdianping.config.rabblt.RabbitCancelConfig;
 import com.zc.mybackdianping.service.IOrderService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -18,7 +18,7 @@ import java.io.IOException;
 public class orderTimeoutMq {
     private final IOrderService orderService;
     @RabbitListener( // 监听订单取消队列
-            queues = RabbitConfig.ORDER_CANCEL_QUEUE,
+            queues = RabbitCancelConfig.ORDER_CANCEL_QUEUE,
             containerFactory = "orderListenerContainerFactory"
     )
     public void onOrderTimeoutMsg(

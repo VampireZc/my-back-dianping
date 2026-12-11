@@ -3,7 +3,8 @@ package com.zc.mybackdianping.service.Impl;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.zc.mybackdianping.config.OutboxSender;
-import com.zc.mybackdianping.config.RabbitConfig;
+import com.zc.mybackdianping.config.rabblt.RabbitCancelConfig;
+import com.zc.mybackdianping.constants.RedisConstants;
 import com.zc.mybackdianping.dto.Result;
 import com.zc.mybackdianping.entity.VoucherOrder;
 import com.zc.mybackdianping.mapper.VoucherOrderMapper;
@@ -14,16 +15,19 @@ import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
+import org.springframework.amqp.rabbit.connection.CorrelationData;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.aop.framework.AopContext;
 import org.springframework.context.annotation.Primary;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 @Primary
 @Service
@@ -79,13 +83,31 @@ public class Voucher3OrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vo
                 .voucherId(voucherId)
                 .build();
 
+        CorrelationData cd = new CorrelationData(String.valueOf(orderId));
 
-        // 发送MQ消息
-        rabbitTemplate.convertAndSend(
-                RabbitConfig.SECKILL_EXCHANGE,
-                RabbitConfig.SECKILL_ROUTING_KEY,
-                order
-        );
+        try {
+            // 发送MQ消息
+            rabbitTemplate.convertAndSend(
+                    RabbitCancelConfig.SECKILL_EXCHANGE,
+                    RabbitCancelConfig.SECKILL_ROUTING_KEY,
+                    order,
+                    cd
+            );
+            CorrelationData.Confirm confirm = cd.getFuture().get(3, TimeUnit.SECONDS);
+           if (confirm == null || !confirm.ack() || cd.getReturned() != null){
+               orderServiceImpl.rollbackRedisAfterCancel(orderId, voucherId, userId);
+               return Result.fail("下单失败，请重试");
+           }
+
+        }catch (Exception e){
+            if (e instanceof InterruptedException){
+                Thread.currentThread().interrupt();
+            }
+            orderServiceImpl.rollbackRedisAfterCancel(orderId, voucherId, userId);
+            return Result.fail("下单失败，请重试");
+        }
+
+
         log.info("订单消息发送完成：{}", order);
 
         return Result.ok(orderId);
@@ -148,8 +170,8 @@ public class Voucher3OrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vo
             log.info("发送延迟消息，15分钟后支付超时取消，订单：{}", order.getId());
             outboxSender.saveAndSend(
                     String.valueOf(order.getId()),
-                    RabbitConfig.ORDER_DELAY_EXCHANGE,
-                    RabbitConfig.ORDER_DELAY_KEY,
+                    RabbitCancelConfig.ORDER_DELAY_EXCHANGE,
+                    RabbitCancelConfig.ORDER_DELAY_KEY,
                     String.valueOf(order.getId())
             );
         }

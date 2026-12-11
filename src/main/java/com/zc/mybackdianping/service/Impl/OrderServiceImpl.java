@@ -162,7 +162,7 @@ public class OrderServiceImpl implements IOrderService {
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public Result cancelOrder(Long id,boolean byMq) {
         Long userId;
         VoucherOrder order = voucherOrderService.getById(id);
@@ -244,10 +244,10 @@ public class OrderServiceImpl implements IOrderService {
     }
 
     // 取消订单成功再操作redis
-    private void rollbackRedisAfterCancel(Long OrderId, Long voucherId,Long userId){
+    public void rollbackRedisAfterCancel(Long OrderId, Long voucherId,Long userId){
         try{
             // 删除优惠券的领取记录
-            Long remove = stringRedisTemplate.opsForSet().remove(RedisConstants.SECKILL_ORDER_KEY + OrderId, userId.toString());
+            Long remove = stringRedisTemplate.opsForSet().remove(RedisConstants.SECKILL_ORDER_KEY + voucherId, userId.toString());
             if (remove != null && remove > 0){
                 String key = RedisConstants.SECKILL_STOCK_KEY + voucherId;
                 if (Boolean.TRUE.equals(stringRedisTemplate.hasKey(key))){
