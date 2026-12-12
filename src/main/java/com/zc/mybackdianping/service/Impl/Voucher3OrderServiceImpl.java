@@ -110,7 +110,7 @@ public class Voucher3OrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vo
 
         log.info("订单消息发送完成：{}", order);
 
-        return Result.ok(orderId);
+        return Result.ok(String.valueOf(orderId));
     }
 
     // 队列消费线程调用：对同一用户加分布式锁后，通过代理调用事务方法落库

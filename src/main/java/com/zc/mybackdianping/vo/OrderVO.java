@@ -1,11 +1,13 @@
 package com.zc.mybackdianping.vo;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import lombok.Data;
 
 import java.time.LocalDateTime;
 
 @Data
 public class OrderVO {
+    @JsonFormat(shape = JsonFormat.Shape.STRING)
     private Long id;
     private Integer status;
     private Integer payType;

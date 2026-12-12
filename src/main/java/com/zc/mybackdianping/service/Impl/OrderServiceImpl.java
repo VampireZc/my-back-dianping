@@ -245,6 +245,7 @@ public class OrderServiceImpl implements IOrderService {
 
     // 修改版本号
     public void updateVersion(Long userId){
+        log.info("修改版本号：userId={}", userId);
         String verKey = RedisConstants.ORDER_PAGE_VER_KEY + userId;
         // 增加版本号
         stringRedisTemplate.opsForValue().increment(verKey);
@@ -258,6 +259,7 @@ public class OrderServiceImpl implements IOrderService {
     public void rollbackRedisAfterCancel(Long orderId, Long voucherId, Long userId, boolean isSeckill){
         try{
             if (isSeckill) {
+                log.info("开始回滚Redis：orderId={}, voucherId={}, userId={}", orderId, voucherId, userId);
                 // 删除优惠券的领取记录
                 Long remove = stringRedisTemplate.opsForSet().remove(RedisConstants.SECKILL_ORDER_KEY + voucherId, userId.toString());
                 if (remove != null && remove > 0){
@@ -265,6 +267,7 @@ public class OrderServiceImpl implements IOrderService {
                     if (Boolean.TRUE.equals(stringRedisTemplate.hasKey(key))){
                         // 恢复缓存库存
                         stringRedisTemplate.opsForValue().increment(key);
+                        log.info("回滚Redis成功：orderId={}, voucherId={}, userId={}", orderId, voucherId, userId);
                     }
                 }
             }
