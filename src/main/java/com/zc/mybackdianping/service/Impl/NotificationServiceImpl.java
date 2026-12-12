@@ -13,14 +13,17 @@ import com.zc.mybackdianping.entity.*;
 import com.zc.mybackdianping.mapper.NotificationMapper;
 import com.zc.mybackdianping.service.*;
 import com.zc.mybackdianping.utils.UserContent;
+import com.zc.mybackdianping.vo.NotificationPageVO;
 import com.zc.mybackdianping.vo.NotificationVO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
@@ -45,6 +48,9 @@ public class NotificationServiceImpl extends ServiceImpl<NotificationMapper, Not
     private final IFollowService followService;
     private final ExecutorService broadcastExecutor;
 
+    @Qualifier("notifyExecutor")
+    private final ExecutorService notifyExecutor;
+
     @Override
     public Result getPages(Integer current, Integer type) {
         long userId = checkUser();
@@ -54,14 +60,17 @@ public class NotificationServiceImpl extends ServiceImpl<NotificationMapper, Not
                 new LambdaQueryWrapper<Notification>()
                         .eq(Notification::getUserId, userId)
                         .eq(type != null,Notification::getType, type)
-                        .orderByDesc(Notification::getCreateTime)
+                        .orderByDesc(Notification::getId)
         );
         List<Notification> rows = page.getRecords();
         if (rows.isEmpty()) {
-            return Result.ok(List.of());
+            return Result.ok(NotificationPageVO.builder()
+                    .records(List.of())
+                    .total(0).current(current).size(10).pages(0)
+                    .build());
         }
         // 获取用户ids
-        Set<Long> userIds = rows.stream().map(Notification::getUserId).collect(Collectors.toSet());
+        Set<Long> userIds = rows.stream().map(Notification::getSourceUserId).collect(Collectors.toSet());
         // 获取blog的ids
         Set<Long> blogIds = rows.stream().map(Notification::getBlogId).collect(Collectors.toSet());
 
@@ -73,7 +82,7 @@ public class NotificationServiceImpl extends ServiceImpl<NotificationMapper, Not
                             u -> u
                     ));
                 }
-        );
+        , notifyExecutor);
 
         // 获取blog信息
         CompletableFuture<Map<Long, Blog>> blogAsync = CompletableFuture.supplyAsync(() -> {
@@ -82,27 +91,31 @@ public class NotificationServiceImpl extends ServiceImpl<NotificationMapper, Not
                     Blog::getId,
                     b -> b
             ));
-        });
+        }, notifyExecutor);
 
         // 一起获取用户和blog信息, 并且组装成NotificationVO
        return CompletableFuture.allOf(userAsync, blogAsync)
                 .thenApply(v-> {
+                    Map<Long, User> userMap = userAsync.join();
+                    Map<Long, Blog> blogMap = blogAsync.join();
+
                     List<NotificationVO> voList = rows.stream()
                             .map(n -> {
                                 // 获取拿到的信息
-                                User user = userAsync.join().get(n.getUserId());
-                                Blog blog = blogAsync.join().get(n.getBlogId());
+                                User user = userMap.get(n.getSourceUserId());
+                                Blog blog = blogMap.get(n.getBlogId());
                                 return NotificationVO.builder()
                                         .id(n.getId())
                                         .type(n.getType())
                                         .status(n.getStatus())
                                         .createTime(n.getCreateTime())
-                                        .sourceNick(user.getNickName())
-                                        .sourceIcon(user.getIcon())
-                                        .blogId(blog.getId())
-                                        .blogTitle(blog.getTitle())
+                                        .sourceUserId(n.getSourceUserId())
+                                        .sourceNick(user != null ? user.getNickName() : "已注销用户")
+                                        .sourceIcon(user != null ? user.getIcon() : "")
+                                        .blogId(n.getBlogId())
+                                        .blogTitle(blog != null ? blog.getTitle() : "笔记已删除")
                                         .commentId(n.getCommentId())
-                                        .content(blog.getContent().substring(0, 20) + "...")
+                                        .content(StrUtil.maxLength(n.getContent(), 50))
                                         .build();
                             })
                             .collect(Collectors.toList());
@@ -255,6 +268,8 @@ public class NotificationServiceImpl extends ServiceImpl<NotificationMapper, Not
         List<Long> ids = list.stream().map(f -> f.getUserId()).toList();
         if (ids.isEmpty()) return;
 
+        long now = System.currentTimeMillis();
+
         // 按200开始切片
         int batchSize = 200;
         List<List<Long>> partition = partition(ids, batchSize);
@@ -277,8 +292,9 @@ public class NotificationServiceImpl extends ServiceImpl<NotificationMapper, Not
                         .build()).toList();
 
                 int r = getBaseMapper().batchInsertWithUpsert(rows);
+                syncRedisAfterFanout(idsSlice, blogId, now); // 同步Redis
                 // 数据落库之后批量删除现有缓存，防止不一致情况：N 个删除命令 → 1 次往 Redis
-                delUncountBatch(idsSlice);
+                // delUncountBatch(idsSlice);
                 log.info("切片处理完成：{}，影响行数：{}", idsSlice, r);
                 return r;
             } catch (Exception e) {
@@ -314,6 +330,21 @@ public class NotificationServiceImpl extends ServiceImpl<NotificationMapper, Not
             throw new RuntimeException("用户未登录");
         }
         return user.getId();
+    }
+
+    private void syncRedisAfterFanout(List<Long> idsSlice, Long blogId, long score) {
+        byte[] blogIdBytes = blogId.toString().getBytes(StandardCharsets.UTF_8);
+        stringRedisTemplate.executePipelined((RedisCallback<Object>) connection -> {
+            for (Long fanId : idsSlice) {
+                connection.keyCommands().del((RedisConstants.NOTIFY_UNCOUNT_KEY + fanId).getBytes(StandardCharsets.UTF_8));
+                connection.zSetCommands().zAdd(
+                        (RedisConstants.BLOG_FANS_KEY + fanId).getBytes(StandardCharsets.UTF_8),
+                        score,
+                        blogIdBytes
+                );
+            }
+            return null;
+        });
     }
 
 

@@ -36,6 +36,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 
     @Around("@annotation(notify)") // 切入点
     public Object notify(ProceedingJoinPoint pjp, Notify notify) throws Throwable {
+
         Long userId = UserContent.getUser().getId();
         Object[] args = pjp.getArgs(); // 获取参数
 
@@ -67,6 +68,11 @@ import java.util.concurrent.ThreadPoolExecutor;
         // proceed 执行业务
         Object result = pjp.proceed();
 
+        if (!(result instanceof Result r) || !Boolean.TRUE.equals(r.getSuccess())){ // 如果业务执行失败
+            return result;
+        }
+
+
         // proceed 后
         if (notify.scene() == NotifyScene.BLOG_PUBLISHED){ // 发表博客单独走一个线程池
             Blog blog = (Blog) args[0];
@@ -74,9 +80,10 @@ import java.util.concurrent.ThreadPoolExecutor;
                     blog.getId(), event.getActorId(), blog.getContent()
             ));
         }else {
-            if (result instanceof Result r && Boolean.TRUE.equals(r.getSuccess())) {
-                notifyExecutor.execute(() -> notificationService.saveNotification(event));
+            if (notify.scene() == NotifyScene.COMMENT_CREATED && event.getAnswerId() == 0){ // 回复评论
+                event.setCommentId((Long) r.getData());
             }
+            notifyExecutor.execute(() -> notificationService.saveNotification(event));
         }
 
 

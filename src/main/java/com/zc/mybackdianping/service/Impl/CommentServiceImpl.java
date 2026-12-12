@@ -29,8 +29,9 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.List;
+import java.util.*;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
 @Service
 @Slf4j
@@ -62,7 +63,7 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comments> imp
         save(comments);
         clearCache(RedisConstants.BLOG_COMMENT_PAGE + comments.getBlogId() + ":" + 1);
         log.info("添加评论成功 {}", comments);
-        return Result.ok();
+        return Result.ok(comments.getId());
 
     }
 
@@ -77,7 +78,7 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comments> imp
                 RedisConstants.BLOG_COMMENT_PAGE,
                 RedisConstants.BLOG_COMMENT_PAGE_LOCK,
                 CommentPageVO.class,
-                this::queryCommentPage,
+                this::queryCommentPage2,
                 expireTime,
                 TimeUnit.MINUTES
         );
@@ -104,7 +105,6 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comments> imp
                 .eq("parent_id", SystemConstants.DEFAULT_STATUS_CODE)
                 .page(new Page<>(current, SystemConstants.DEFAULT_PAGE_SIZE));
 
-
         // 组装评论VO列表
         List<CommentVO> commentsList = page.getRecords()
                 .stream()
@@ -119,6 +119,125 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comments> imp
                 .size(page.getSize())
                 .pages((page.getTotal() + page.getSize() - 1) / page.getSize())
                 .build();
+    }
+
+    private CommentPageVO queryCommentPage2(String cacheId) {
+        String[] parts = cacheId.split(":");
+        Integer blogId = Integer.valueOf(parts[0]);
+        Integer current = Integer.valueOf(parts[1]);
+
+        // SQL 1：分页查一级评论
+        Page<Comments> paged = query()
+                .eq("blog_id", blogId)
+                .eq("status", SystemConstants.DEFAULT_STATUS_CODE)
+                .eq("parent_id", SystemConstants.DEFAULT_STATUS_CODE)
+                .page(new Page<>(current, SystemConstants.DEFAULT_PAGE_SIZE));
+
+        List<Comments> rootList = paged.getRecords();
+        if (rootList.isEmpty()){
+            return CommentPageVO.builder()
+                    .records(List.of())
+                    .total(0).current(paged.getCurrent()).size(paged.getSize()).pages(0)
+                    .build();
+        }
+
+        // SQL 2：查询每个一级评论的回复
+        List<Long> rootIds = rootList.stream().map(Comments::getId).toList();
+        List<Comments> allReplies = query()
+                .in("parent_id", rootIds)
+                .eq("status", SystemConstants.DEFAULT_STATUS_CODE)
+                .orderByAsc("create_time")
+                .list();
+
+        // SQL 3：汇总本页全部涉及的 userId，一次批量查用户
+        Set<Long> userIds = new HashSet<>();
+        rootList.forEach(c -> userIds.add(c.getUserId()));
+        allReplies.forEach(c -> userIds.add(c.getUserId()));
+        Map<Long, User> userMap = userService.listByIds(userIds).stream()
+                .collect(Collectors.toMap(User::getId, u -> u));
+
+        // 内存建索引：按 parentId 分组回复 + 按 id 建全量评论表（给“回复的回复”找被回复人用）
+        Map<Long, List<Comments>> replyGroupMap = allReplies.stream()
+                .collect(Collectors.groupingBy(r -> Long.valueOf(r.getParentId())));
+
+        Map<Long, Comments> commentMap = new HashMap<>(rootList.size() + allReplies.size());
+        rootList.forEach(c -> commentMap.put(c.getId(), c));
+        allReplies.forEach(c -> commentMap.put(c.getId(), c));
+
+        // 纯内存组装 VO（0 次 SQL）
+        List<CommentVO> records = rootList.stream().map(root -> {
+            CommentVO rootVO = toBaseCommentVO(root, userMap);
+            List<Comments> groupReplies = replyGroupMap.getOrDefault(root.getId(), List.of());
+            rootVO.setReplyCount((long) groupReplies.size());
+
+            // 预展示前 2 条回复（如果前端没有“展开更多”按钮，把 .limit(2) 去掉即可）
+            List<CommentVO> previewReplies = groupReplies.stream()
+                    .limit(2)
+                    .map(r -> toReplyVO(r, commentMap, userMap))
+                    .toList();
+            rootVO.setReplies(previewReplies);
+            return rootVO;
+        }).toList();
+
+        return CommentPageVO.builder()
+                .records(records)
+                .total(paged.getTotal())
+                .current(paged.getCurrent())
+                .size(paged.getSize())
+                .pages(paged.getPages())
+                .build();
+    }
+
+    @Override
+    public Result getReplies(Integer parentId, Integer current) {
+        long userId = isValid();
+        // SQL 1：分页查二级回复
+        Page<Comments> page = query()
+                .eq("parent_id", parentId)
+                .eq("status", SystemConstants.DEFAULT_STATUS_CODE)
+                .orderByAsc("create_time")
+                .page(new Page<>(current, SystemConstants.DEFAULT_PAGE_SIZE));
+
+        List<Comments> replies = page.getRecords();
+        if (replies.isEmpty()) {
+            return Result.ok(CommentPageVO.builder()
+                    .records(List.of())
+                    .total(0).current(page.getCurrent()).size(page.getSize()).pages(0)
+                    .build());
+        }
+
+        // SQL 2（按需）：收集“回复的回复”指向的 answerId，批量查目标评论
+        Set<Long> answerIds = replies.stream()
+                .filter(r -> !Objects.equals(r.getParentId(), r.getAnswerId()))
+                .map(r -> Long.valueOf(r.getAnswerId()))
+                .collect(Collectors.toSet());
+        Map<Long, Comments> answerMap = answerIds.isEmpty()
+                ? Map.of()
+                : listByIds(answerIds).stream().collect(Collectors.toMap(Comments::getId, c -> c));
+
+        // SQL 3：批量查本页回复作者 + 被回复评论作者
+        Set<Long> userIds = new HashSet<>();
+        replies.forEach(r -> userIds.add(r.getUserId()));
+        answerMap.values().forEach(a -> userIds.add(a.getUserId()));
+        Map<Long, User> userMap = userService.listByIds(userIds).stream()
+                .collect(Collectors.toMap(User::getId, u -> u));
+
+        // 内存组装 + 补齐当前用户是否点赞
+        List<CommentVO> list = replies.stream().map(r -> {
+            CommentVO vo = toReplyVO(r, answerMap, userMap);
+            Double score = stringRedisTemplate.opsForZSet()
+                    .score(RedisConstants.BLOG_COMMENT_LIKED + vo.getId(), String.valueOf(userId));
+            vo.setIsLike(score != null);
+            return vo;
+        }).toList();
+
+        return Result.ok(CommentPageVO.builder()
+                .records(list)
+                .total(page.getTotal())
+                .current(page.getCurrent())
+                .size(page.getSize())
+                .pages(page.getPages())
+                .build());
     }
 
     @Override
@@ -151,7 +270,7 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comments> imp
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public Result deleteComment(Integer id) {
         long userId = isValid();
         // 查找需要删除的评论
@@ -170,9 +289,9 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comments> imp
         log.info("删除评论 {}", b);
         // 查询该评论关联的二级评论
         List<Comments> replies = query()
-                .eq(isLevelOne ? "answer_id" : "parent_id" , comments.getId())
+                .eq(isLevelOne ? "parent_id" : "answer_id" , comments.getId())
                 .eq("status", SystemConstants.DEFAULT_STATUS_CODE)
-                .eq("user_id", userId)
+                .eq(!isLevelOne,"user_id", userId)
                 .list();
         if (replies != null && !replies.isEmpty()){
             replies.forEach(reply -> reply.setStatus(1));
@@ -183,9 +302,9 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comments> imp
         return Result.ok("删除成功");
     }
 
-    @Override
+
     // Service：不缓存（PRD 约定回复不进缓存）
-    public Result getReplies(Integer parentId, Integer current) {
+    public Result getReplies2(Integer parentId, Integer current) {
         long userId = isValid();
         Page<Comments> page = query()
                 .eq("parent_id", parentId)
@@ -234,6 +353,30 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comments> imp
     }
 
 
+    private CommentVO toBaseCommentVO(Comments c, Map<Long, User> userMap) {
+        CommentVO vo = BeanUtil.copyProperties(c, CommentVO.class);
+        User user = userMap.get(c.getUserId());
+        vo.setNickName(user != null ? user.getNickName() : "已注销用户");
+        vo.setIcon(user != null ? user.getIcon() : "");
+        vo.setReplyCount(0L);
+        vo.setReplies(List.of());
+        return vo;
+    }
+
+    private CommentVO toReplyVO(Comments reply, Map<Long, Comments> commentMap, Map<Long, User> userMap) {
+        CommentVO vo = toBaseCommentVO(reply, userMap);
+        // 如果是“回复的回复”，前缀拼上 @被回复者昵称（只改 VO，不污染原实体）
+        if (!Objects.equals(reply.getParentId(), reply.getAnswerId())) {
+            Comments answer = commentMap.get(Long.valueOf(reply.getAnswerId()));
+            if (answer != null) {
+                User answerUser = userMap.get(answer.getUserId());
+                if (answerUser != null) {
+                    vo.setContent("回复@" + answerUser.getNickName() + "：" + reply.getContent());
+                }
+            }
+        }
+        return vo;
+    }
     public long isValid(){
         UserDTO user = UserContent.getUser();
         if (user == null){

@@ -19,4 +19,6 @@ public interface ICommentService extends IService<Comments> {
     Result deleteComment(Integer id);
 
     Result getReplies(Integer parentId, Integer current);
+
+    Result getReplies2(Integer parentId, Integer current);
 }

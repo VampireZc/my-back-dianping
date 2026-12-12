@@ -35,10 +35,9 @@ public class CommentController {
         return commentService.deleteComment(id);
     }
 
-    // Controller
     @GetMapping("/{parentId}/replies")
     public Result getReplies(@PathVariable Integer parentId,
                              @RequestParam(defaultValue = "1") Integer current) {
-        return commentService.getReplies(parentId, current);
+        return commentService.getReplies2(parentId, current);
     }
 }
