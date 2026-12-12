@@ -1,11 +1,14 @@
 package com.zc.mybackdianping.listener;
 
+import cn.hutool.core.lang.UUID;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.zc.mybackdianping.entity.VoucherOrder;
+import com.zc.mybackdianping.interceptor.TraceIdInterceptor;
 import com.zc.mybackdianping.mapper.VoucherOrderMapper;
 import com.zc.mybackdianping.service.IOrderService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -29,24 +32,29 @@ public class OrderTimeoutReconcileJob {
     @Value("${order.timeout.minutes:15}")
     private Integer orderTimeoutMinutes;
 
-    @Scheduled(fixedDelay = 120_000, initialDelay = 120_000)
+    @Scheduled(fixedDelay = 120_000, initialDelay = 15_000)
     public void cancelStaleOrders() {
         // 多留 2 分钟缓冲，让延迟消息先处理，只有漏网的才由这里补
-        LocalDateTime deadline = LocalDateTime.now().minusMinutes(orderTimeoutMinutes + 2L);
-        List<VoucherOrder> orders = voucherOrderMapper.selectList(
-                new LambdaQueryWrapper<VoucherOrder>()
-                        .select(VoucherOrder::getId)
-                        .eq(VoucherOrder::getStatus, 1)
-                        .lt(VoucherOrder::getCreateTime, deadline)
-                        .last("LIMIT 100")
-        );
-        for (VoucherOrder order : orders) {
-            try {
-                orderService.cancelOrder(order.getId(), true);
-                log.warn("对账兜底取消超时未支付订单：{}", order.getId());
-            } catch (Exception e) {
-                log.error("对账兜底取消失败：{}", order.getId(), e);
+        try {
+            MDC.put(TraceIdInterceptor.TRACE_ID, "job-" + UUID.randomUUID().toString(true).substring(0, 8));
+            LocalDateTime deadline = LocalDateTime.now().minusMinutes(orderTimeoutMinutes + 2L);
+            List<VoucherOrder> orders = voucherOrderMapper.selectList(
+                    new LambdaQueryWrapper<VoucherOrder>()
+                            .select(VoucherOrder::getId)
+                            .eq(VoucherOrder::getStatus, 1)
+                            .lt(VoucherOrder::getCreateTime, deadline)
+                            .last("LIMIT 100")
+            );
+            for (VoucherOrder order : orders) {
+                try {
+                    orderService.cancelOrder(order.getId(), true);
+                    log.warn("对账兜底取消超时未支付订单：{}", order.getId());
+                } catch (Exception e) {
+                    log.error("对账兜底取消失败：{}", order.getId(), e);
+                }
             }
+        } finally {
+            MDC.remove(TraceIdInterceptor.TRACE_ID);
         }
     }
 }

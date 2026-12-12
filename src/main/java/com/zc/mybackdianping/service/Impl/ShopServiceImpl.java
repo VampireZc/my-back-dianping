@@ -20,6 +20,7 @@ import com.zc.mybackdianping.vo.ShopPageVO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.NonNull;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -37,8 +38,9 @@ public class ShopServiceImpl extends ServiceImpl<ShopServiceMapper, Shop> implem
     private final CacheClient cacheClient;
     private final SearchServiceImpl searchService;
 
-
-    private static final ExecutorService CACHE_REBUILD_EXECUTOR = Executors.newFixedThreadPool(10);
+    // private static final ExecutorService CACHE_REBUILD_EXECUTOR = Executors.newFixedThreadPool(10);
+    @Qualifier("cacheRebuildExecutor")
+    private final ExecutorService CACHE_REBUILD_EXECUTOR;
     @Override
     public Result queryById(Long id) {
         // Shop shop = queryWithPass(id);// 解决缓存穿透

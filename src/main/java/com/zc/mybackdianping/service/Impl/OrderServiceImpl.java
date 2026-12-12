@@ -72,6 +72,7 @@ public class OrderServiceImpl implements IOrderService {
 
         // 处理分页信息
         Page<OrderVO> page = new Page<>(current, SystemConstants.DEFAULT_PAGE_SIZE);
+        page.setTotal(orderVOList.size());
         int from =  Math.min((current - 1) * SystemConstants.DEFAULT_PAGE_SIZE, orderVOList.size());
         int to = Math.min(from + SystemConstants.DEFAULT_PAGE_SIZE, orderVOList.size());
         page.setRecords(orderVOList.subList(from,to));
@@ -156,7 +157,7 @@ public class OrderServiceImpl implements IOrderService {
             IOrderService proxy = (IOrderService) AopContext.currentProxy();
             return proxy.cancelOrder(id, false);
         } catch (Exception e) {
-            log.error("订单取消失败：{}", e);
+            log.error("订单取消失败，orderId={}", id, e);
             return Result.fail("订单取消失败");
         }
     }
@@ -177,6 +178,9 @@ public class OrderServiceImpl implements IOrderService {
             if (user == null) {
                 return Result.fail("用户未登录");
             }
+            if (order == null) {
+                return Result.fail("订单不存在");
+            }
             userId = user.getId();
         }
 
@@ -196,18 +200,21 @@ public class OrderServiceImpl implements IOrderService {
             return Result.fail("取消失败");
         }
         log.info("订单取消成功");
-        // 恢复库存
-        boolean stockUpdated = seckillVoucherService.update()
-                .setSql("stock = stock + 1")
-                .eq("voucher_id", order.getVoucherId())
-                .update();
-
-        if (!stockUpdated){
-            throw new IllegalStateException("恢复秒杀库存失败，voucherId=" + order.getVoucherId());
-        }
         Long voucherId = order.getVoucherId();
+        // 仅秒杀券才在 tb_seckill_voucher 表中有库存记录；普通券跳过秒杀库存回补，避免更新0行误触发回滚
+        boolean isSeckill = seckillVoucherService.getById(voucherId) != null;
+        if (isSeckill) {
+            boolean stockUpdated = seckillVoucherService.update()
+                    .setSql("stock = stock + 1")
+                    .eq("voucher_id", voucherId)
+                    .update();
+
+            if (!stockUpdated) {
+                throw new IllegalStateException("恢复秒杀库存失败，voucherId=" + voucherId);
+            }
+        }
         // 回滚操作
-        Runnable redisRollback = () -> rollbackRedisAfterCancel(id, voucherId, userId);
+        Runnable redisRollback = () -> rollbackRedisAfterCancel(id, voucherId, userId, isSeckill);
         if (TransactionSynchronizationManager.isSynchronizationActive()){ // 如果当前存在事务
             TransactionSynchronizationManager.registerSynchronization(
                     new TransactionSynchronization() {
@@ -243,21 +250,27 @@ public class OrderServiceImpl implements IOrderService {
         stringRedisTemplate.opsForValue().increment(verKey);
     }
 
-    // 取消订单成功再操作redis
-    public void rollbackRedisAfterCancel(Long OrderId, Long voucherId,Long userId){
+    // 取消订单成功再操作redis（供秒杀发送失败直接复用）
+    public void rollbackRedisAfterCancel(Long orderId, Long voucherId, Long userId){
+        rollbackRedisAfterCancel(orderId, voucherId, userId, true);
+    }
+
+    public void rollbackRedisAfterCancel(Long orderId, Long voucherId, Long userId, boolean isSeckill){
         try{
-            // 删除优惠券的领取记录
-            Long remove = stringRedisTemplate.opsForSet().remove(RedisConstants.SECKILL_ORDER_KEY + voucherId, userId.toString());
-            if (remove != null && remove > 0){
-                String key = RedisConstants.SECKILL_STOCK_KEY + voucherId;
-                if (Boolean.TRUE.equals(stringRedisTemplate.hasKey(key))){
-                    // 恢复缓存库存
-                    stringRedisTemplate.opsForValue().increment(key);
+            if (isSeckill) {
+                // 删除优惠券的领取记录
+                Long remove = stringRedisTemplate.opsForSet().remove(RedisConstants.SECKILL_ORDER_KEY + voucherId, userId.toString());
+                if (remove != null && remove > 0){
+                    String key = RedisConstants.SECKILL_STOCK_KEY + voucherId;
+                    if (Boolean.TRUE.equals(stringRedisTemplate.hasKey(key))){
+                        // 恢复缓存库存
+                        stringRedisTemplate.opsForValue().increment(key);
+                    }
                 }
             }
             updateVersion(userId); // 修改版本号
         }catch (Exception e){
-            log.error("取消订单失败：{},{},{}", OrderId, voucherId, userId);
+            log.error("回滚订单Redis失败：orderId={}, voucherId={}, userId={}", orderId, voucherId, userId, e);
         }
 
     }

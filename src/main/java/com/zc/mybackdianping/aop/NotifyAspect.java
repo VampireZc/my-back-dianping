@@ -14,6 +14,7 @@ import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
@@ -24,8 +25,10 @@ import java.util.concurrent.ThreadPoolExecutor;
 @Component
     public class NotifyAspect {    // 切面
     @Autowired
+    @Qualifier("notifyExecutor")
     private ThreadPoolExecutor notifyExecutor;
     @Autowired
+    @Qualifier("broadcastExecutor")
     private ThreadPoolExecutor broadcastExecutor;
     @Autowired
     private INotificationService notificationService;

@@ -33,8 +33,6 @@ public class WebConfig implements WebMvcConfigurer {
 
         // 添加TraceId拦截器
         registry.addInterceptor(new TraceIdInterceptor())
-                .addPathPatterns("/**").order(0);
+                .addPathPatterns("/**").order(-1);
     }
-
-
 }

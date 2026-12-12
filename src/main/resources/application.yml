@@ -53,6 +53,8 @@ mybatis-plus:
 logging:
   level:
     com.zc.mybackdianping: debug
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] [%X{traceId:-NO_TRACE}] %-5level %logger{36} - %msg%n"
 
 mybatis:
   configuration:

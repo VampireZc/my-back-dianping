@@ -46,6 +46,7 @@ public class NotificationServiceImpl extends ServiceImpl<NotificationMapper, Not
     private final StringRedisTemplate stringRedisTemplate;
     private final ICommentService commentService;
     private final IFollowService followService;
+    @Qualifier("broadcastExecutor")
     private final ExecutorService broadcastExecutor;
 
     @Qualifier("notifyExecutor")

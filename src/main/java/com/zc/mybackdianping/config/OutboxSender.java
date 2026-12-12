@@ -1,11 +1,14 @@
 package com.zc.mybackdianping.config;
 
+import cn.hutool.core.lang.UUID;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.zc.mybackdianping.dto.MsgOutBox;
+import com.zc.mybackdianping.interceptor.TraceIdInterceptor;
 import com.zc.mybackdianping.mapper.MsgOutboxMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.slf4j.MDC;
 import org.springframework.amqp.core.ReturnedMessage;
 import org.springframework.amqp.rabbit.connection.CorrelationData;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -88,15 +91,20 @@ public class OutboxSender {
     // 补偿：只作为“事务提交后立即投递”的兜底，周期由 outbox.compensate-ms 控制（默认 2 分钟）
     @Scheduled(fixedDelayString = "${outbox.compensate-ms:120000}", initialDelayString = "${outbox.compensate-ms:150000}")
     public void compensate(){
-        List<MsgOutBox> list = msgOutboxMapper.selectList(
-                new LambdaQueryWrapper<MsgOutBox>()
-                        .in(MsgOutBox::getStatus, PENDING, SENT, RETRY)
-                        .le(MsgOutBox::getNextTime, LocalDateTime.now())
-                        .lt(MsgOutBox::getRetry, MAX_RETRY)
-                        .last("LIMIT 100")
-        );
-        for (MsgOutBox msg : list) {
-            deliver(msg);
+        MDC.put(TraceIdInterceptor.TRACE_ID, "job-" + UUID.randomUUID().toString(true).substring(0, 8));
+        try {
+            List<MsgOutBox> list = msgOutboxMapper.selectList(
+                    new LambdaQueryWrapper<MsgOutBox>()
+                            .in(MsgOutBox::getStatus, PENDING, SENT, RETRY)
+                            .le(MsgOutBox::getNextTime, LocalDateTime.now())
+                            .lt(MsgOutBox::getRetry, MAX_RETRY)
+                            .last("LIMIT 100")
+            );
+            for (MsgOutBox msg : list) {
+                deliver(msg);
+            }
+        } finally {
+            MDC.remove(TraceIdInterceptor.TRACE_ID);
         }
     }
 

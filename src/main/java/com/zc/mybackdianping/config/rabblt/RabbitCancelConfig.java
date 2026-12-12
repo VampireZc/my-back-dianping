@@ -1,10 +1,12 @@
 package com.zc.mybackdianping.config.rabblt;
 
+import org.aopalliance.intercept.MethodInterceptor;
 import org.springframework.amqp.core.*;
 import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory;
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
 import org.springframework.amqp.support.converter.JacksonJsonMessageConverter;
 import org.springframework.amqp.support.converter.MessageConverter;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -29,12 +31,16 @@ public class RabbitCancelConfig {
 
 
     @Bean
-    public SimpleRabbitListenerContainerFactory orderListenerContainerFactory(ConnectionFactory cf) {
+    public SimpleRabbitListenerContainerFactory orderListenerContainerFactory(
+            ConnectionFactory cf,
+            @Qualifier("mqTraceAdvice") MethodInterceptor mqTraceAdvice
+    ) {
         SimpleRabbitListenerContainerFactory factory = new SimpleRabbitListenerContainerFactory();
         factory.setConnectionFactory(cf);
         factory.setAcknowledgeMode(AcknowledgeMode.MANUAL);
         factory.setMessageConverter(jacksonMessageConverter());
         factory.setDefaultRequeueRejected(false); // 配置消息不是无限投递
+        factory.setAdviceChain(mqTraceAdvice); // 配置切面
         return factory;
     }
 

@@ -8,6 +8,7 @@ import com.zc.mybackdianping.dto.RedisData;
 import com.zc.mybackdianping.entity.Shop;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
@@ -23,8 +24,9 @@ import java.util.function.Function;
 public class CacheClient {
     private static final Long CACHE_NULL_TTL = RedisConstants.REDIS_SHOP_NULL_EXPIRE;
     private static final Long CACHE_LOCK_TTL = RedisConstants.REDIS_SHOP_LOCK_EXPIRE;
-    private static final ExecutorService CACHE_REBUILD_EXECUTOR = Executors.newFixedThreadPool(10);
 
+    @Qualifier("cacheRebuildExecutor")
+    private final  ExecutorService cacheRebuildExecutor;
     private final StringRedisTemplate stringRedisTemplate;
 
     // 设置缓存
@@ -159,7 +161,7 @@ public class CacheClient {
         if (isLocked) {
             // todo 再次判断是否存在缓存
             // 开启新线程
-            CACHE_REBUILD_EXECUTOR.submit(() -> {
+            cacheRebuildExecutor.submit(() -> {
                 // 重建缓存
                 try {
                    R rr = dbFallback.apply(id);
