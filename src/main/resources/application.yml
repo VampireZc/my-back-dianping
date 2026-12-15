@@ -50,6 +50,17 @@ mybatis-plus:
       update-strategy: not_null
       id-type: auto
 
+rocketmq:
+  name-server: 127.0.0.1:9876
+  topic: community-notify-topic # 主题
+  producer:
+    group: notify-producer-group # 生产者组
+    send-timeout-ms: 3000 # 发送超时时间
+    retry-times-when-send-failed: 2 # 发送失败重试次数
+  consumer:
+    group: notify-fanout-consume # 消费者组
+    max-reconsume-times: 3 # 最大重试次数
+
 logging:
   level:
     com.zc.mybackdianping: debug

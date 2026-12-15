@@ -24,6 +24,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 @Aspect
 @Component
     public class NotifyAspect {    // 切面
+
     @Autowired
     @Qualifier("notifyExecutor")
     private ThreadPoolExecutor notifyExecutor;
@@ -75,13 +76,12 @@ import java.util.concurrent.ThreadPoolExecutor;
             return result;
         }
 
-
         // proceed 后
         if (notify.scene() == NotifyScene.BLOG_PUBLISHED){ // 发表博客单独走一个线程池
-            Blog blog = (Blog) args[0];
-            broadcastExecutor.execute(() -> notificationService.fanoutAsync(
-                    blog.getId(), event.getActorId(), blog.getContent()
-            ));
+//            Blog blog = (Blog) args[0];
+//            broadcastExecutor.execute(() -> notificationService.fanoutAsync(
+//                    blog.getId(), event.getActorId(), blog.getContent()
+//            ));
         }else {
             if (notify.scene() == NotifyScene.COMMENT_CREATED && event.getAnswerId() == 0){ // 回复评论
                 event.setCommentId((Long) r.getData());

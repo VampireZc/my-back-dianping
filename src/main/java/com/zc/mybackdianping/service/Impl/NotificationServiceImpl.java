@@ -17,6 +17,7 @@ import com.zc.mybackdianping.vo.NotificationPageVO;
 import com.zc.mybackdianping.vo.NotificationVO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.rocketmq.client.producer.DefaultMQProducer;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.data.redis.core.RedisCallback;
@@ -278,7 +279,7 @@ public class NotificationServiceImpl extends ServiceImpl<NotificationMapper, Not
 
         // 每个切片一个任务
         List<CompletableFuture<Integer>> futures = partition.stream().map(idsSlice -> CompletableFuture.supplyAsync(() -> {
-            log.info("开始处理切片：{}", idsSlice);
+            // log.info("开始处理切片：{}", idsSlice);
             try {
                 List<Notification> rows = idsSlice.stream().map(id -> Notification.builder()
                         .userId(id)
@@ -296,20 +297,18 @@ public class NotificationServiceImpl extends ServiceImpl<NotificationMapper, Not
                 syncRedisAfterFanout(idsSlice, blogId, now); // 同步Redis
                 // 数据落库之后批量删除现有缓存，防止不一致情况：N 个删除命令 → 1 次往 Redis
                 // delUncountBatch(idsSlice);
-                log.info("切片处理完成：{}，影响行数：{}", idsSlice, r);
+                // log.info("切片处理完成：{}，影响行数：{}", idsSlice, r);
                 return r;
             } catch (Exception e) {
                 log.error("广播分片失败 blogger={} size={}", bloggerId, idsSlice.size(), e);
-                return 0;
+                throw new RuntimeException("广播分片失败", e);
             }
         }, broadcastExecutor)).toList();
 
         // 汇总allOf统计成功数的日志
-        CompletableFuture.allOf(futures.toArray(new CompletableFuture[0]))
-                .whenComplete((v, ex) -> {
-                    int ok = futures.stream().mapToInt(f -> f.getNow(0)).sum();
-                    log.info("广播完成 blog={} 目标={} 成功分片={}", blogId, ids.size(), ok);
-                });
+        CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).join();
+        log.info("广播完成 blog={} 目标={} 成功分片={}", blogId, ids.size(), futures.size());
+
 
     }
 
