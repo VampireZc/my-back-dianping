@@ -8,18 +8,18 @@ spring:
     name: my-back-dianping
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
-    url: jdbc:mysql://192.168.64.4:3306/hmdp
+    url: jdbc:mysql://127.0.0.1:3306/hmdp
     username: root
     password: 123456
   jackson:
     default-property-inclusion: non_null
 
   rabbitmq:
-    host: 192.168.64.4
+    host: 127.0.0.1
     port: 5672
-    username: zc
-    password: 123
-    virtual-host: /dm
+    username: root
+    password: 123456
+    virtual-host: /
     publisher-confirm-type: correlated # 异步投递确认
     publisher-returns: true # 无法路由到的消息会返回给生产者
     template:
